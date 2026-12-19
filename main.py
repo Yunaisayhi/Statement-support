@@ -697,7 +697,7 @@ class StatementApp:
 
         # Start smooth sky animation & system theme watcher
         self._animate_sky()
-        self._box_watch_system_theme()
+        self._watch_system_theme()
 
     # ------------------------------------------------------------------
     # Stars & Gradient Helpers
@@ -1140,7 +1140,7 @@ class StatementApp:
             detected = detect_system_theme()
             if detected != self.active_theme_name:
                 self._apply_theme(detected)
-        self._sys_theme_job = self.root.after(2000, self._box_watch_system_theme)
+        self._sys_theme_job = self.root.after(2000, self._watch_system_theme)
 
     def _apply_theme(self, theme_name: str) -> None:
         self.active_theme_name = theme_name
