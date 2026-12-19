@@ -10,16 +10,18 @@ from __future__ import annotations
 
 import calendar
 import ctypes
+import json
 import math
 import os
 import platform
 import re
 import sys
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
-from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt5.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import (
     QBrush,
     QColor,
@@ -37,6 +39,9 @@ from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QFileDialog,
+    QFormLayout,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -46,6 +51,7 @@ from PyQt5.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSpinBox,
     QTableWidget,
@@ -56,16 +62,60 @@ from PyQt5.QtWidgets import (
 
 
 # ---------------------------------------------------------------------------
-# Resource & System Helpers
+# Resource, Settings & System Helpers
 # ---------------------------------------------------------------------------
 
 ICON_FILENAME = "icon-cho-app-sao-kê.ico"
+SETTINGS_FILENAME = "settings.json"
 
 
 def resource_path(relative_path: str) -> str:
-    """Resolve resource path for both source run and PyInstaller --onefile."""
     base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base_dir, relative_path)
+
+
+def app_data_dir() -> str:
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def settings_file_path() -> str:
+    return os.path.join(app_data_dir(), SETTINGS_FILENAME)
+
+
+def load_settings() -> dict:
+    defaults = {
+        "theme_mode": "system",
+        "radial_count": 6,
+        "radial_slots": {},  # {"0": "Ăn uống", ...}
+    }
+    path = settings_file_path()
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                defaults.update(data)
+        except Exception:
+            pass
+    # Clamp radial_count
+    try:
+        cnt = int(defaults.get("radial_count", 6))
+    except Exception:
+        cnt = 6
+    defaults["radial_count"] = max(2, min(12, cnt))
+    if not isinstance(defaults.get("radial_slots"), dict):
+        defaults["radial_slots"] = {}
+    return defaults
+
+
+def save_settings(data: dict) -> None:
+    try:
+        with open(settings_file_path(), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
 
 
 def set_windows_app_id() -> None:
@@ -79,7 +129,6 @@ def set_windows_app_id() -> None:
 
 
 def detect_system_theme() -> str:
-    """Return 'light' or 'dark' based on host OS appearance setting."""
     sys_name = platform.system()
     if sys_name == "Windows":
         try:
@@ -120,16 +169,14 @@ THEMES = {
         "title_fg": "#0D243C",
         "text_fg": "#0F2640",
         "muted_fg": "#476988",
-        # Glass surface & optical rim tokens (Liquid Glass inspired)
         "glass_top": (255, 255, 255, 178),
         "glass_bottom": (232, 245, 255, 152),
         "glass_shadow": (30, 80, 130, 42),
         "glass_rim_outer": (255, 255, 255, 225),
         "glass_rim_inner": (255, 255, 255, 120),
-        "disp_a": (103, 232, 249, 130),  # cyan fringe
-        "disp_b": (249, 168, 212, 105),  # rose fringe
+        "disp_a": (103, 232, 249, 130),
+        "disp_b": (249, 168, 212, 105),
         "specular": (255, 255, 255, 235),
-        # Controls
         "input_bg": "rgba(255, 255, 255, 210)",
         "input_fg": "#0F2640",
         "input_border": "rgba(120, 176, 224, 180)",
@@ -137,17 +184,19 @@ THEMES = {
         "accent": "#007AFF",
         "accent_hover": "#2A93FF",
         "accent_press": "#005EC4",
+        "excel_bg": "#107C41",
+        "excel_hover": "#159B52",
+        "excel_press": "#0B5C30",
         "danger": "#E11D48",
         "danger_bg": "rgba(255, 228, 233, 200)",
         "positive": "#047857",
         "negative": "#BE123C",
-        # Segmented control
+        "dialog_bg": "#EAF4FF",
         "seg_track": (190, 223, 248, 165),
         "seg_rim": (255, 255, 255, 190),
         "seg_droplet": (255, 255, 255, 242),
         "seg_active_fg": "#0A2A4A",
         "seg_fg": "#2C5579",
-        # Table
         "table_bg": "rgba(248, 252, 255, 175)",
         "table_alt": "rgba(230, 243, 255, 155)",
         "table_head_bg": "rgba(212, 234, 252, 210)",
@@ -155,7 +204,11 @@ THEMES = {
         "table_grid": "rgba(170, 208, 240, 120)",
         "table_sel": "rgba(10, 126, 255, 215)",
         "scroll_handle": "rgba(110, 165, 215, 155)",
-        # Sky objects
+        "radial_bg": (240, 249, 255, 218),
+        "radial_hover": (0, 122, 255, 215),
+        "radial_rim": (255, 255, 255, 235),
+        "radial_divider": (140, 185, 228, 165),
+        "radial_center": (255, 255, 255, 238),
         "sun_core": "#FFF7C2",
         "sun_inner": "#FFD24C",
         "sun_outer": "#FFAE2B",
@@ -170,16 +223,14 @@ THEMES = {
         "title_fg": "#F1F5FF",
         "text_fg": "#EEF3FF",
         "muted_fg": "#9AB0D6",
-        # Glass surface & optical rim tokens
         "glass_top": (32, 50, 92, 162),
         "glass_bottom": (16, 27, 56, 146),
         "glass_shadow": (2, 6, 18, 120),
         "glass_rim_outer": (160, 196, 255, 130),
         "glass_rim_inner": (255, 255, 255, 48),
-        "disp_a": (34, 211, 238, 115),   # cyan fringe
-        "disp_b": (192, 132, 252, 110),  # violet fringe
+        "disp_a": (34, 211, 238, 115),
+        "disp_b": (192, 132, 252, 110),
         "specular": (226, 236, 255, 200),
-        # Controls
         "input_bg": "rgba(15, 26, 52, 205)",
         "input_fg": "#F1F5FF",
         "input_border": "rgba(96, 132, 196, 130)",
@@ -187,17 +238,19 @@ THEMES = {
         "accent": "#3B82F6",
         "accent_hover": "#60A5FA",
         "accent_press": "#2563EB",
+        "excel_bg": "#15803D",
+        "excel_hover": "#16A34A",
+        "excel_press": "#166534",
         "danger": "#FB7185",
         "danger_bg": "rgba(70, 28, 48, 190)",
         "positive": "#34D399",
         "negative": "#FB7185",
-        # Segmented control
+        "dialog_bg": "#101C3B",
         "seg_track": (20, 34, 68, 180),
         "seg_rim": (130, 168, 235, 110),
         "seg_droplet": (54, 86, 150, 228),
         "seg_active_fg": "#FFFFFF",
         "seg_fg": "#9AB0D6",
-        # Table
         "table_bg": "rgba(16, 27, 55, 165)",
         "table_alt": "rgba(24, 39, 76, 150)",
         "table_head_bg": "rgba(32, 51, 96, 210)",
@@ -205,7 +258,11 @@ THEMES = {
         "table_grid": "rgba(62, 92, 148, 105)",
         "table_sel": "rgba(59, 130, 246, 215)",
         "scroll_handle": "rgba(100, 138, 210, 135)",
-        # Sky objects
+        "radial_bg": (22, 36, 72, 224),
+        "radial_hover": (59, 130, 246, 225),
+        "radial_rim": (160, 198, 255, 180),
+        "radial_divider": (90, 128, 198, 140),
+        "radial_center": (16, 27, 55, 240),
         "moon_core": "#F8FAFC",
         "moon_crater": "#CBD5E1",
         "moon_glow": (88, 126, 206, 95),
@@ -283,12 +340,573 @@ def format_amount(amount: float) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Excel Export (grouped by category with dynamic SUM formulas & clean layout)
+# ---------------------------------------------------------------------------
+
+def export_transactions_to_excel(transactions: List[Transaction], output_path: str) -> None:
+    import openpyxl
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Sao Ke"
+    ws.views.sheetView[0].showGridLines = True
+
+    sorted_tx = sorted(transactions, key=lambda x: x.sort_key)
+
+    # Group transactions by category (preserving first appearance order)
+    grouped: "OrderedDict[str, List[Transaction]]" = OrderedDict()
+    for tx in sorted_tx:
+        grouped.setdefault(tx.category, []).append(tx)
+
+    # Reusable styles
+    thin = Side(style="thin", color="B8CBE0")
+    med_navy = Side(style="medium", color="1D4E89")
+    border_cell = Border(left=thin, right=thin, top=thin, bottom=thin)
+    border_total = Border(left=thin, right=thin, top=med_navy, bottom=med_navy)
+
+    font_title = Font(name="Segoe UI", size=16, bold=True, color="0F2942")
+    font_meta = Font(name="Segoe UI", size=9, italic=True, color="4B6584")
+    font_section = Font(name="Segoe UI", size=11, bold=True, color="FFFFFF")
+    font_header = Font(name="Segoe UI", size=10, bold=True, color="0F2942")
+    font_group = Font(name="Segoe UI", size=10, bold=True, color="1D4E89")
+    font_data = Font(name="Segoe UI", size=10, color="1E293B")
+    font_pos = Font(name="Segoe UI", size=10, bold=True, color="047857")
+    font_neg = Font(name="Segoe UI", size=10, bold=True, color="BE123C")
+    font_total = Font(name="Segoe UI", size=10, bold=True, color="0F2942")
+    font_grand = Font(name="Segoe UI", size=11, bold=True, color="FFFFFF")
+
+    fill_section = PatternFill("solid", fgColor="1D4E89")
+    fill_header = PatternFill("solid", fgColor="DCEBFA")
+    fill_group = PatternFill("solid", fgColor="EBF4FC")
+    fill_alt = PatternFill("solid", fgColor="F7FBFF")
+    fill_total = PatternFill("solid", fgColor="E2EFFF")
+    fill_grand = PatternFill("solid", fgColor="0F2942")
+
+    align_left = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    align_center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    align_right = Alignment(horizontal="right", vertical="center")
+
+    num_fmt = '#,##0;[Red]-#,##0;"-"'
+
+    # ---- Title Block (Columns A..E) ----
+    ws.merge_cells("A1:E1")
+    ws["A1"] = "BÁO CÁO SAO KÊ GIAO DỊCH"
+    ws["A1"].font = font_title
+    ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[1].height = 30
+
+    ws.merge_cells("A2:E2")
+    ws["A2"] = f"Ngày xuất: {datetime.now().strftime('%d/%m/%Y %H:%M')}   |   Số phân loại: {len(grouped)}   |   Số giao dịch: {len(sorted_tx)}"
+    ws["A2"].font = font_meta
+    ws["A2"].alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[2].height = 20
+
+    # ---- Section 1: Summary by Category ----
+    row = 4
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=5)
+    c_sec1 = ws.cell(row=row, column=1, value="I. TỔNG HỢP THEO PHÂN LOẠI")
+    c_sec1.font = font_section
+    c_sec1.fill = fill_section
+    c_sec1.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    ws.row_dimensions[row].height = 24
+    row += 1
+
+    sum_headers = ["STT", "Phân loại", "Số giao dịch", "Tổng thu", "Tổng chi / ròng"]
+    for col_idx, h_text in enumerate(sum_headers, start=1):
+        cell = ws.cell(row=row, column=col_idx, value=h_text)
+        cell.font = font_header
+        cell.fill = fill_header
+        cell.border = border_cell
+        cell.alignment = align_center if col_idx in (1, 3) else (align_right if col_idx >= 4 else align_left)
+    ws.row_dimensions[row].height = 22
+    row += 1
+
+    summary_rows_by_cat: Dict[str, int] = {}
+    summary_start_row = row
+    for idx, (cat_name, items) in enumerate(grouped.items(), start=1):
+        summary_rows_by_cat[cat_name] = row
+        # Placeholder values filled with formulas referencing detail sections below
+        c1 = ws.cell(row=row, column=1, value=idx)
+        c2 = ws.cell(row=row, column=2, value=cat_name)
+        c3 = ws.cell(row=row, column=3, value=len(items))
+        c4 = ws.cell(row=row, column=4, value=0.0)
+        c5 = ws.cell(row=row, column=5, value=0.0)
+        for col_idx, cell in enumerate((c1, c2, c3, c4, c5), start=1):
+            cell.border = border_cell
+            if idx % 2 == 0:
+                cell.fill = fill_alt
+        c1.font = font_data
+        c1.alignment = align_center
+        c2.font = font_group
+        c2.alignment = align_left
+        c3.font = font_data
+        c3.alignment = align_center
+        c4.font = font_pos
+        c4.number_format = num_fmt
+        c4.alignment = align_right
+        c5.font = font_total
+        c5.number_format = num_fmt
+        c5.alignment = align_right
+        ws.row_dimensions[row].height = 21
+        row += 1
+    summary_end_row = row - 1
+
+    # Grand total row of Summary section
+    sum_total_row = row
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
+    lbl_tot = ws.cell(row=row, column=1, value="TỔNG CỘNG")
+    lbl_tot.font = font_total
+    lbl_tot.alignment = Alignment(horizontal="center", vertical="center")
+    c_cnt = ws.cell(
+        row=row, column=3,
+        value=f"=SUM(C{summary_start_row}:C{summary_end_row})" if summary_end_row >= summary_start_row else 0,
+    )
+    c_in = ws.cell(
+        row=row, column=4,
+        value=f"=SUM(D{summary_start_row}:D{summary_end_row})" if summary_end_row >= summary_start_row else 0,
+    )
+    c_net = ws.cell(
+        row=row, column=5,
+        value=f"=SUM(E{summary_start_row}:E{summary_end_row})" if summary_end_row >= summary_start_row else 0,
+    )
+    for col_idx in range(1, 6):
+        cell = ws.cell(row=row, column=col_idx)
+        cell.fill = fill_total
+        cell.border = border_total
+    c_cnt.font = font_total
+    c_cnt.alignment = align_center
+    c_in.font = font_pos
+    c_in.number_format = num_fmt
+    c_in.alignment = align_right
+    c_net.font = font_total
+    c_net.number_format = num_fmt
+    c_net.alignment = align_right
+    ws.row_dimensions[row].height = 23
+
+    # Clear spacer rows between sections
+    row += 3
+
+    # ---- Section 2: Detailed Breakdown by Category ----
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=5)
+    c_sec2 = ws.cell(row=row, column=1, value="II. CHI TIẾT CÁC KHOẢN THEO PHÂN LOẠI")
+    c_sec2.font = font_section
+    c_sec2.fill = fill_section
+    c_sec2.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    ws.row_dimensions[row].height = 24
+    row += 2
+
+    subtotal_cells: List[str] = []
+    for g_idx, (cat_name, items) in enumerate(grouped.items(), start=1):
+        # Group title banner
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=5)
+        g_cell = ws.cell(row=row, column=1, value=f"{g_idx}. Phân loại: {cat_name}")
+        g_cell.font = font_group
+        g_cell.fill = fill_group
+        g_cell.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+        for col_idx in range(1, 6):
+            ws.cell(row=row, column=col_idx).border = border_cell
+            ws.cell(row=row, column=col_idx).fill = fill_group
+        ws.row_dimensions[row].height = 22
+        row += 1
+
+        # Group column headers
+        det_headers = ["STT", "Ngày giờ", "Phân loại", "Số tiền", "Nội dung"]
+        for col_idx, h_text in enumerate(det_headers, start=1):
+            cell = ws.cell(row=row, column=col_idx, value=h_text)
+            cell.font = font_header
+            cell.fill = fill_header
+            cell.border = border_cell
+            cell.alignment = (
+                align_center if col_idx in (1, 2)
+                else (align_right if col_idx == 4 else align_left)
+            )
+        ws.row_dimensions[row].height = 21
+        row += 1
+
+        group_start_row = row
+        for i, tx in enumerate(items, start=1):
+            c1 = ws.cell(row=row, column=1, value=i)
+            c2 = ws.cell(row=row, column=2, value=tx.format_datetime())
+            c3 = ws.cell(row=row, column=3, value=tx.category)
+            c4 = ws.cell(row=row, column=4, value=tx.amount)
+            c5 = ws.cell(row=row, column=5, value=tx.note)
+            for cell in (c1, c2, c3, c4, c5):
+                cell.border = border_cell
+                if i % 2 == 0:
+                    cell.fill = fill_alt
+            c1.font = font_data
+            c1.alignment = align_center
+            c2.font = font_data
+            c2.alignment = align_center
+            c3.font = font_data
+            c3.alignment = align_left
+            c4.font = font_pos if tx.amount >= 0 else font_neg
+            c4.number_format = num_fmt
+            c4.alignment = align_right
+            c5.font = font_data
+            c5.alignment = align_left
+
+            # Dynamic row height for wrapped notes so nothing clips or overlaps
+            note_len = len(tx.note)
+            if note_len > 42:
+                lines = math.ceil(note_len / 42)
+                ws.row_dimensions[row].height = max(21, lines * 16)
+            else:
+                ws.row_dimensions[row].height = 21
+            row += 1
+        group_end_row = row - 1
+
+        # Group subtotal row
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
+        sub_lbl = ws.cell(row=row, column=1, value=f"Tổng phần: {cat_name}")
+        sub_lbl.font = font_total
+        sub_lbl.alignment = Alignment(horizontal="right", vertical="center")
+        sub_val = ws.cell(row=row, column=4, value=f"=SUM(D{group_start_row}:D{group_end_row})")
+        sub_val.font = font_total
+        sub_val.number_format = num_fmt
+        sub_val.alignment = align_right
+        sub_note = ws.cell(row=row, column=5, value=f"{len(items)} khoản")
+        sub_note.font = font_meta
+        sub_note.alignment = align_left
+        for col_idx in range(1, 6):
+            cell = ws.cell(row=row, column=col_idx)
+            cell.fill = fill_total
+            cell.border = border_total
+        subtotal_cells.append(f"D{row}")
+        ws.row_dimensions[row].height = 22
+
+        # Link summary row formulas directly to this group's exact range
+        s_row = summary_rows_by_cat[cat_name]
+        ws.cell(row=s_row, column=4, value=f'=SUMIF(D{group_start_row}:D{group_end_row},">0")')
+        ws.cell(row=s_row, column=5, value=f"=D{row}")
+
+        # Spacious separator between category groups
+        row += 2
+
+    # ---- Grand Total Banner at Bottom ----
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
+    gt_lbl = ws.cell(row=row, column=1, value="TỔNG TẤT CẢ CÁC KHOẢN")
+    gt_lbl.font = font_grand
+    gt_lbl.alignment = Alignment(horizontal="right", vertical="center")
+    gt_formula = f"=SUM({','.join(subtotal_cells)})" if subtotal_cells else 0
+    gt_val = ws.cell(row=row, column=4, value=gt_formula)
+    gt_val.font = font_grand
+    gt_val.number_format = num_fmt
+    gt_val.alignment = align_right
+    gt_info = ws.cell(row=row, column=5, value=f"{len(sorted_tx)} giao dịch")
+    gt_info.font = Font(name="Segoe UI", size=10, italic=True, color="DCEBFA")
+    gt_info.alignment = align_left
+    for col_idx in range(1, 6):
+        cell = ws.cell(row=row, column=col_idx)
+        cell.fill = fill_grand
+        cell.border = border_total
+    ws.row_dimensions[row].height = 26
+
+    # ---- Generous column widths so text/numbers never collide or show ### ----
+    col_widths = {1: 8, 2: 26, 3: 24, 4: 20, 5: 44}
+    for tx in sorted_tx:
+        col_widths[2] = max(col_widths[2], min(42, len(tx.category) + 6))
+        col_widths[3] = max(col_widths[3], min(42, len(tx.category) + 6))
+        col_widths[4] = max(col_widths[4], len(format_amount(tx.amount)) + 8)
+        col_widths[5] = max(col_widths[5], min(60, len(tx.note) + 6))
+    for cat_name in grouped:
+        col_widths[2] = max(col_widths[2], min(44, len(cat_name) + 8))
+        col_widths[3] = max(col_widths[3], min(44, len(cat_name) + 8))
+
+    for col_idx, width in col_widths.items():
+        ws.column_dimensions[get_column_letter(col_idx)].width = width
+
+    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+
+    wb.save(output_path)
+
+
+# ---------------------------------------------------------------------------
+# Radial / Pie Category Picker Popup (Hold Left Click on Column 2)
+# ---------------------------------------------------------------------------
+
+class RadialCategoryPopup(QWidget):
+    """Liquid Glass circular pie menu for fast drag-select of categories."""
+
+    def __init__(self, theme: dict, parent: Optional[QWidget] = None):
+        super().__init__(
+            parent,
+            Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.NoDropShadowWindowHint,
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.theme = theme
+        self.labels: List[str] = []
+        self.hover_idx: int = -1
+        self._outer_r = 148
+        self._inner_r = 38
+        self.setFixedSize(self._outer_r * 2 + 24, self._outer_r * 2 + 24)
+
+    def configure(self, labels: List[str], theme: dict) -> None:
+        self.labels = list(labels)
+        self.theme = theme
+        self.hover_idx = -1
+        self.update()
+
+    def show_centered_at(self, global_pt: QPoint) -> None:
+        x = global_pt.x() - self.width() // 2
+        y = global_pt.y() - self.height() // 2
+        self.move(x, y)
+        self.show()
+        self.raise_()
+        self.update()
+
+    def update_hover_global(self, global_pt: QPoint) -> Optional[str]:
+        cx = self.x() + self.width() / 2.0
+        cy = self.y() + self.height() / 2.0
+        dx = global_pt.x() - cx
+        dy = global_pt.y() - cy
+        dist = math.hypot(dx, dy)
+        n = max(1, len(self.labels))
+
+        if dist < self._inner_r or dist > self._outer_r + 65:
+            new_idx = -1
+        else:
+            # Angle starting from top (-90 deg) moving clockwise
+            angle_deg = (math.degrees(math.atan2(dy, dx)) + 90.0) % 360.0
+            new_idx = int(angle_deg // (360.0 / n)) % n
+
+        if new_idx != self.hover_idx:
+            self.hover_idx = new_idx
+            self.update()
+
+        if 0 <= self.hover_idx < len(self.labels):
+            val = self.labels[self.hover_idx].strip()
+            return val if val else None
+        return None
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        t = self.theme
+        cx = self.width() / 2.0
+        cy = self.height() / 2.0
+        ro = float(self._outer_r)
+        ri = float(self._inner_r)
+        n = max(1, len(self.labels))
+        step = 360.0 / n
+
+        # Soft outer shadow
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 65 if t["name"] == "dark" else 38))
+        p.drawEllipse(QPointF(cx, cy + 4), ro + 2, ro + 2)
+
+        # Base translucent glass disc
+        p.setBrush(QColor(*t["radial_bg"]))
+        p.setPen(QPen(QColor(*t["radial_rim"]), 2.0))
+        p.drawEllipse(QPointF(cx, cy), ro, ro)
+
+        outer_rect = QRectF(cx - ro, cy - ro, ro * 2, ro * 2)
+
+        # Draw hovered wedge highlight
+        if 0 <= self.hover_idx < n:
+            start_qt = (90.0 - (self.hover_idx + 1) * step) * 16.0
+            span_qt = step * 16.0
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(*t["radial_hover"]))
+            p.drawPie(outer_rect, int(round(start_qt)), int(round(span_qt)))
+
+        # Divider spokes
+        div_pen = QPen(QColor(*t["radial_divider"]), 1.2)
+        p.setPen(div_pen)
+        for i in range(n):
+            ang = math.radians(-90.0 + i * step)
+            p.drawLine(
+                QPointF(cx + math.cos(ang) * ri, cy + math.sin(ang) * ri),
+                QPointF(cx + math.cos(ang) * ro, cy + math.sin(ang) * ro),
+            )
+
+        # Outer chromatic sheen ring
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(*t["disp_a"]), 1.3))
+        p.drawEllipse(QPointF(cx, cy), ro + 1.0, ro + 1.0)
+
+        # Wedge labels
+        text_r = (ri + ro) * 0.56
+        for i, raw_label in enumerate(self.labels):
+            label = raw_label.strip() if raw_label.strip() else "Trống"
+            mid_ang = math.radians(-90.0 + (i + 0.5) * step)
+            tx = cx + math.cos(mid_ang) * text_r
+            ty = cy + math.sin(mid_ang) * text_r
+            is_hover = i == self.hover_idx
+            is_empty = not raw_label.strip()
+            p.setFont(QFont("Segoe UI", 9, QFont.Bold if is_hover else QFont.Normal))
+            if is_hover:
+                p.setPen(QColor("#FFFFFF"))
+            elif is_empty:
+                p.setPen(QColor(t["muted_fg"]))
+            else:
+                p.setPen(QColor(t["text_fg"]))
+            box = QRectF(tx - 44, ty - 16, 88, 32)
+            p.drawText(box, Qt.AlignCenter | Qt.TextWordWrap, label)
+
+        # Center glass hub
+        p.setBrush(QColor(*t["radial_center"]))
+        p.setPen(QPen(QColor(*t["radial_rim"]), 1.5))
+        p.drawEllipse(QPointF(cx, cy), ri, ri)
+        p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        p.setPen(QColor(t["text_fg"]))
+        p.drawText(QRectF(cx - ri, cy - ri, ri * 2, ri * 2), Qt.AlignCenter, "Phân\nloại")
+        p.end()
+
+
+# ---------------------------------------------------------------------------
+# Settings Dialog (Theme + Radial Count + Slot Assignment)
+# ---------------------------------------------------------------------------
+
+class SettingsDialog(QDialog):
+    def __init__(
+        self,
+        parent: QWidget,
+        theme_mode: str,
+        radial_count: int,
+        radial_slots: Dict[str, str],
+        categories: List[str],
+        theme: dict,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle("Cài đặt")
+        self.setMinimumSize(420, 440)
+        self.categories = list(categories)
+        self._slot_values = dict(radial_slots)
+        self._slot_combos: List[QComboBox] = []
+        self.theme = theme
+
+        self._build_ui(theme_mode, radial_count)
+        self._apply_dialog_style()
+
+    def _build_ui(self, theme_mode: str, radial_count: int) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(14)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+
+        self.cmb_theme = QComboBox()
+        self.cmb_theme.addItem("Sáng", "light")
+        self.cmb_theme.addItem("Tối", "dark")
+        self.cmb_theme.addItem("Hệ thống", "system")
+        idx = self.cmb_theme.findData(theme_mode)
+        self.cmb_theme.setCurrentIndex(idx if idx >= 0 else 2)
+        form.addRow("Giao diện:", self.cmb_theme)
+
+        self.spn_count = QSpinBox()
+        self.spn_count.setRange(2, 12)
+        self.spn_count.setValue(max(2, min(12, radial_count)))
+        self.spn_count.valueChanged.connect(self._rebuild_slot_rows)
+        form.addRow("Số ô vòng tròn phân loại:", self.spn_count)
+
+        layout.addLayout(form)
+
+        lbl_slots = QLabel("Gán mục phân loại cho từng ô:")
+        lbl_slots.setFont(QFont("Segoe UI", 9, QFont.Bold))
+        layout.addWidget(lbl_slots)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.slot_container = QWidget()
+        self.slot_layout = QFormLayout(self.slot_container)
+        self.slot_layout.setContentsMargins(10, 10, 10, 10)
+        self.slot_layout.setSpacing(8)
+        self.scroll.setWidget(self.slot_container)
+        layout.addWidget(self.scroll, 1)
+
+        self._rebuild_slot_rows(self.spn_count.value())
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        self.btn_cancel = QPushButton("Hủy")
+        self.btn_cancel.clicked.connect(self.reject)
+        self.btn_save = QPushButton("Lưu cài đặt")
+        self.btn_save.setObjectName("primaryBtn")
+        self.btn_save.clicked.connect(self.accept)
+        btn_row.addWidget(self.btn_cancel)
+        btn_row.addWidget(self.btn_save)
+        layout.addLayout(btn_row)
+
+    def _rebuild_slot_rows(self, count: int) -> None:
+        # Preserve current selections before rebuilding
+        for i, cmb in enumerate(self._slot_combos):
+            self._slot_values[str(i)] = cmb.currentData() or ""
+
+        while self.slot_layout.rowCount() > 0:
+            self.slot_layout.removeRow(0)
+        self._slot_combos.clear()
+
+        for i in range(count):
+            cmb = QComboBox()
+            cmb.addItem("(Trống)", "")
+            for cat in self.categories:
+                cmb.addItem(cat, cat)
+            saved_val = self._slot_values.get(str(i), "")
+            found = cmb.findData(saved_val)
+            cmb.setCurrentIndex(found if found >= 0 else 0)
+            self.slot_layout.addRow(f"Ô {i + 1}:", cmb)
+            self._slot_combos.append(cmb)
+
+    def _apply_dialog_style(self) -> None:
+        t = self.theme
+        self.setStyleSheet(f"""
+            QDialog {{
+                background: {t["dialog_bg"]};
+            }}
+            QLabel {{
+                color: {t["text_fg"]};
+                background: transparent;
+            }}
+            QScrollArea, QWidget {{
+                background: transparent;
+                color: {t["text_fg"]};
+            }}
+            QComboBox, QSpinBox {{
+                background: {t["input_bg"]};
+                color: {t["input_fg"]};
+                border: 1px solid {t["input_border"]};
+                border-radius: 8px;
+                padding: 4px 8px;
+                min-height: 24px;
+            }}
+            QPushButton {{
+                background: {t["input_bg"]};
+                color: {t["text_fg"]};
+                border: 1px solid {t["input_border"]};
+                border-radius: 14px;
+                padding: 6px 16px;
+                font-weight: bold;
+            }}
+            QPushButton#primaryBtn {{
+                background: {t["accent"]};
+                color: #FFFFFF;
+                border: none;
+            }}
+        """)
+
+    def get_result(self) -> Tuple[str, int, Dict[str, str]]:
+        slots: Dict[str, str] = {}
+        for i, cmb in enumerate(self._slot_combos):
+            val = cmb.currentData() or ""
+            if val:
+                slots[str(i)] = val
+        return (self.cmb_theme.currentData(), self.spn_count.value(), slots)
+
+
+# ---------------------------------------------------------------------------
 # Custom Liquid Glass Widgets (QPainter)
 # ---------------------------------------------------------------------------
 
 class LiquidGlassCard(QWidget):
-    """Translucent frosted glass panel with SDF-like bevel, dispersion rims & cursor sheen."""
-
     def __init__(self, parent: Optional[QWidget] = None, radius: int = 22):
         super().__init__(parent)
         self.radius = radius
@@ -300,7 +918,7 @@ class LiquidGlassCard(QWidget):
         self.theme = theme
         self.update()
 
-    def set_global_cursor(self, global_pos: QPointF) -> None:
+    def set_global_cursor(self, global_pos) -> None:
         pt = global_pos.toPoint() if hasattr(global_pos, "toPoint") else global_pos
         local = self.mapFromGlobal(pt)
         if abs(local.x() - self._cursor_x) > 12:
@@ -314,7 +932,6 @@ class LiquidGlassCard(QWidget):
         rect = QRectF(4, 3, self.width() - 8, self.height() - 10)
         r = float(self.radius)
 
-        # 1. Soft elevation shadow
         for offset, alpha_scale in [(6, 0.55), (3, 0.9)]:
             sh = rect.translated(0, offset)
             c = QColor(*t["glass_shadow"])
@@ -323,7 +940,6 @@ class LiquidGlassCard(QWidget):
             p.setBrush(c)
             p.drawRoundedRect(sh, r, r)
 
-        # 2. Frosted translucent glass gradient fill
         grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
         grad.setColorAt(0.0, QColor(*t["glass_top"]))
         grad.setColorAt(1.0, QColor(*t["glass_bottom"]))
@@ -331,20 +947,17 @@ class LiquidGlassCard(QWidget):
         p.setPen(Qt.NoPen)
         p.drawRoundedRect(rect, r, r)
 
-        # 3. Chromatic dispersion edge fringes (opposing cyan / rose-violet)
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(*t["disp_a"]), 1.4))
         p.drawRoundedRect(rect.adjusted(-0.8, -0.8, 0.0, 0.0), r, r)
         p.setPen(QPen(QColor(*t["disp_b"]), 1.4))
         p.drawRoundedRect(rect.adjusted(0.0, 0.0, 0.8, 0.8), r, r)
 
-        # 4. Outer & inner SDF-style bevel rings
         p.setPen(QPen(QColor(*t["glass_rim_outer"]), 1.4))
         p.drawRoundedRect(rect, r, r)
         p.setPen(QPen(QColor(*t["glass_rim_inner"]), 1.0))
         p.drawRoundedRect(rect.adjusted(2.0, 2.0, -2.0, -2.0), max(2.0, r - 2.0), max(2.0, r - 2.0))
 
-        # 5. Cursor-reactive specular highlight along top rim
         cx = max(rect.left() + 70.0, min(rect.right() - 70.0, self._cursor_x))
         spec_w = 130.0
         spec_grad = QLinearGradient(cx - spec_w, rect.top(), cx + spec_w, rect.top())
@@ -359,8 +972,6 @@ class LiquidGlassCard(QWidget):
 
 
 class LiquidThemeSegmented(QWidget):
-    """Animated sliding glass droplet segmented switch (Light / Dark / System)."""
-
     mode_changed = pyqtSignal(str)
     OPTIONS = [("light", "☀ Sáng"), ("dark", "☾ Tối"), ("system", "⚙ Hệ thống")]
 
@@ -382,6 +993,12 @@ class LiquidThemeSegmented(QWidget):
             if k == mode:
                 return i
         return 2
+
+    def set_mode_silent(self, mode: str) -> None:
+        self.mode = mode
+        self._target_idx = self._mode_to_idx(mode)
+        self._pos = float(self._target_idx)
+        self.update()
 
     def apply_theme(self, theme: dict) -> None:
         self.theme = theme
@@ -415,12 +1032,10 @@ class LiquidThemeSegmented(QWidget):
         outer = QRectF(1, 1, self.width() - 2, self.height() - 2)
         r = outer.height() / 2.0
 
-        # Track
         p.setBrush(QColor(*t["seg_track"]))
         p.setPen(QPen(QColor(*t["seg_rim"]), 1.2))
         p.drawRoundedRect(outer, r, r)
 
-        # Sliding glass droplet
         seg_w = (self.width() - 8) / len(self.OPTIONS)
         dx = 4.0 + self._pos * seg_w
         droplet = QRectF(dx, 4.0, seg_w, self.height() - 8.0)
@@ -428,27 +1043,22 @@ class LiquidThemeSegmented(QWidget):
         p.setPen(QPen(QColor(*t["glass_rim_outer"]), 1.0))
         p.drawRoundedRect(droplet, droplet.height() / 2.0, droplet.height() / 2.0)
 
-        # Droplet top sheen
         p.setPen(QPen(QColor(255, 255, 255, 165), 1.4, Qt.SolidLine, Qt.RoundCap))
         p.drawLine(
             QPointF(droplet.left() + 14, droplet.top() + 2.2),
             QPointF(droplet.right() - 14, droplet.top() + 2.2),
         )
 
-        # Labels
         for i, (_, label) in enumerate(self.OPTIONS):
             rect = QRectF(4.0 + i * seg_w, 0, seg_w, self.height())
             active = i == self._target_idx
-            font = QFont("Segoe UI", 9, QFont.Bold if active else QFont.Normal)
-            p.setFont(font)
+            p.setFont(QFont("Segoe UI", 9, QFont.Bold if active else QFont.Normal))
             p.setPen(QColor(t["seg_active_fg"] if active else t["seg_fg"]))
             p.drawText(rect, Qt.AlignCenter, label)
         p.end()
 
 
 class SkyBackdrop(QWidget):
-    """Animated sky gradient canvas with Sun+Clouds (light) or Moon+Stars (dark)."""
-
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.theme = THEMES["light"]
@@ -499,7 +1109,6 @@ class SkyBackdrop(QWidget):
         w, h = self.width(), self.height()
         t = self.theme
 
-        # Smooth vertical sky gradient
         grad = QLinearGradient(0, 0, 0, h)
         grad.setColorAt(0.0, QColor(t["sky_top"]))
         grad.setColorAt(0.52, QColor(t["sky_mid"]))
@@ -516,7 +1125,6 @@ class SkyBackdrop(QWidget):
         sx, sy = float(w - 78), 52.0
         pulse = 1.0 + 0.06 * math.sin(self._tick * 0.07)
 
-        # Glowing radial halo
         halo = QRadialGradient(sx, sy, 68 * pulse)
         outer = QColor(t["sun_outer"])
         outer.setAlpha(115)
@@ -528,14 +1136,12 @@ class SkyBackdrop(QWidget):
         p.setBrush(halo)
         p.drawEllipse(QPointF(sx, sy), 68 * pulse, 68 * pulse)
 
-        # Sun disc
         disc = QRadialGradient(sx - 6, sy - 6, 28)
         disc.setColorAt(0.0, QColor(t["sun_core"]))
         disc.setColorAt(1.0, QColor(t["sun_inner"]))
         p.setBrush(disc)
         p.drawEllipse(QPointF(sx, sy), 24, 24)
 
-        # Soft drifting clouds
         c_top = QColor(*t["cloud_top"])
         c_bot = QColor(*t["cloud_bottom"])
         for c in self.clouds:
@@ -554,7 +1160,6 @@ class SkyBackdrop(QWidget):
                 p.drawEllipse(QPointF(cx + ox, cy + oy), rx, ry)
 
     def _paint_moon_and_stars(self, p: QPainter, w: int, h: int, t: dict) -> None:
-        # Twinkling stars
         p.setPen(Qt.NoPen)
         for st in self.stars:
             x, y, r = st["rx"] * w, st["ry"] * h, st["r"]
@@ -564,7 +1169,6 @@ class SkyBackdrop(QWidget):
             p.setBrush(col)
             p.drawEllipse(QPointF(x, y), r, r)
 
-        # Moon replacing Sun at top-right corner
         mx, my = float(w - 78), 52.0
         glow = QRadialGradient(mx, my, 64)
         g_col = QColor(*t["moon_glow"])
@@ -574,7 +1178,6 @@ class SkyBackdrop(QWidget):
         p.setBrush(glow)
         p.drawEllipse(QPointF(mx, my), 64, 64)
 
-        # Crescent via QPainterPath subtraction
         moon_path = QPainterPath()
         moon_path.addEllipse(QPointF(mx, my), 24, 24)
         cut_path = QPainterPath()
@@ -584,7 +1187,6 @@ class SkyBackdrop(QWidget):
         p.setBrush(QColor(t["moon_core"]))
         p.drawPath(crescent)
 
-        # Subtle craters inside visible crescent
         crater = QColor(t["moon_crater"])
         crater.setAlpha(155)
         p.setBrush(crater)
@@ -600,17 +1202,22 @@ class StatementWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Hỗ Trợ Sao Kê")
-        self.resize(1080, 700)
-        self.setMinimumSize(940, 610)
+        self.resize(1100, 720)
+        self.setMinimumSize(960, 620)
 
-        # Load attached custom icon
         icon_path = resource_path(ICON_FILENAME)
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
 
-        # State
-        self.theme_mode = "system"
-        self.active_theme_name = detect_system_theme()
+        # Load persisted settings
+        self.settings = load_settings()
+        self.theme_mode: str = self.settings.get("theme_mode", "system")
+        self.radial_count: int = int(self.settings.get("radial_count", 6))
+        self.radial_slots: Dict[str, str] = dict(self.settings.get("radial_slots", {}))
+
+        self.active_theme_name = (
+            detect_system_theme() if self.theme_mode == "system" else self.theme_mode
+        )
         self.theme = THEMES[self.active_theme_name]
 
         # Categories start EMPTY by default
@@ -619,17 +1226,29 @@ class StatementWindow(QMainWindow):
         self.deleted_stack: List[Transaction] = []
         self._next_tx_id = 1
 
-        # Build UI on top of animated SkyBackdrop
+        # Radial menu press-and-hold state
+        self._radial_popup = RadialCategoryPopup(self.theme, self)
+        self._radial_hold_timer = QTimer(self)
+        self._radial_hold_timer.setSingleShot(True)
+        self._radial_hold_timer.setInterval(170)
+        self._radial_hold_timer.timeout.connect(self._open_radial_menu)
+        self._radial_active = False
+        self._radial_press_global = QPoint(0, 0)
+
+        # Build UI
         self.backdrop = SkyBackdrop(self)
         self.setCentralWidget(self.backdrop)
         self._build_ui()
         self._apply_theme(self.active_theme_name)
 
-        # Cursor tracking for dynamic specular glass rim
         self.setMouseTracking(True)
         self.backdrop.setMouseTracking(True)
 
-        # Auto-watch Windows system theme
+        # Install event filter on category column container & combobox for hold-left-click
+        self.col2_widget.installEventFilter(self)
+        self.cmb_category.installEventFilter(self)
+
+        # Auto-watch OS theme
         self._sys_timer = QTimer(self)
         self._sys_timer.setInterval(2000)
         self._sys_timer.timeout.connect(self._check_system_theme)
@@ -640,10 +1259,10 @@ class StatementWindow(QMainWindow):
         root_layout.setContentsMargins(24, 18, 24, 20)
         root_layout.setSpacing(14)
 
-        # ---- Top Bar (Theme switch + Title only; zero subtitles) ----
+        # ---- Top Bar ----
         top_bar = QHBoxLayout()
-        top_bar.setContentsMargins(2, 4, 110, 4)  # Leave space on right for Sun/Moon
-        top_bar.setSpacing(18)
+        top_bar.setContentsMargins(2, 4, 114, 4)
+        top_bar.setSpacing(14)
 
         self.theme_switch = LiquidThemeSegmented(initial_mode=self.theme_mode)
         self.theme_switch.mode_changed.connect(self._on_theme_mode_changed)
@@ -652,7 +1271,15 @@ class StatementWindow(QMainWindow):
         self.lbl_app_title = QLabel("Hỗ Trợ Sao Kê")
         self.lbl_app_title.setFont(QFont("Segoe UI", 17, QFont.Bold))
         top_bar.addWidget(self.lbl_app_title, 0, Qt.AlignVCenter)
+
         top_bar.addStretch(1)
+
+        self.btn_settings = QPushButton("⚙ Cài đặt")
+        self.btn_settings.setObjectName("glassBtn")
+        self.btn_settings.setCursor(Qt.PointingHandCursor)
+        self.btn_settings.setMinimumHeight(34)
+        self.btn_settings.clicked.connect(self._open_settings)
+        top_bar.addWidget(self.btn_settings, 0, Qt.AlignVCenter)
 
         root_layout.addLayout(top_bar)
 
@@ -669,42 +1296,32 @@ class StatementWindow(QMainWindow):
             grid.setColumnStretch(c, 1)
 
         self.col_labels: List[QLabel] = []
-        col_titles = [
-            "1. Ngày / Thời gian",
-            "2. Phân loại",
-            "3. Số tiền",
-            "4. Nội dung",
-        ]
-        for idx, text in enumerate(col_titles):
+        for idx, text in enumerate(["1. Ngày / Thời gian", "2. Phân loại", "3. Số tiền", "4. Nội dung"]):
             lbl = QLabel(text)
             lbl.setFont(QFont("Segoe UI", 10, QFont.Bold))
             grid.addWidget(lbl, 0, idx)
             self.col_labels.append(lbl)
 
-        # Column 1: Day / Month / Year + optional Time
+        # Column 1: Date + Optional Time
         now = datetime.now()
         col1 = QVBoxLayout()
         col1.setSpacing(6)
-
         date_row = QHBoxLayout()
         date_row.setSpacing(6)
+
         self.spn_day = QSpinBox()
         self.spn_day.setRange(1, 31)
         self.spn_day.setValue(now.day)
-        self.spn_day.setPrefix("")
-        self.spn_day.setToolTip("Ngày")
         self.spn_day.setAlignment(Qt.AlignCenter)
 
         self.spn_month = QSpinBox()
         self.spn_month.setRange(1, 12)
         self.spn_month.setValue(now.month)
-        self.spn_month.setToolTip("Tháng")
         self.spn_month.setAlignment(Qt.AlignCenter)
 
         self.spn_year = QSpinBox()
         self.spn_year.setRange(1900, 2100)
         self.spn_year.setValue(now.year)
-        self.spn_year.setToolTip("Năm")
         self.spn_year.setAlignment(Qt.AlignCenter)
 
         date_row.addWidget(self.spn_day, 1)
@@ -722,32 +1339,27 @@ class StatementWindow(QMainWindow):
         time_row = QHBoxLayout(self.time_widget)
         time_row.setContentsMargins(0, 0, 0, 0)
         time_row.setSpacing(6)
-
-        self.lbl_h = QLabel("Giờ")
-        self.lbl_h.setFont(QFont("Segoe UI", 9))
         self.spn_hour = QSpinBox()
         self.spn_hour.setRange(0, 23)
         self.spn_hour.setValue(now.hour)
         self.spn_hour.setAlignment(Qt.AlignCenter)
-
-        self.lbl_min = QLabel("Phút")
-        self.lbl_min.setFont(QFont("Segoe UI", 9))
         self.spn_minute = QSpinBox()
         self.spn_minute.setRange(0, 59)
         self.spn_minute.setValue(now.minute)
         self.spn_minute.setAlignment(Qt.AlignCenter)
-
-        time_row.addWidget(self.lbl_h)
+        time_row.addWidget(QLabel("Giờ"))
         time_row.addWidget(self.spn_hour, 1)
-        time_row.addWidget(self.lbl_min)
+        time_row.addWidget(QLabel("Phút"))
         time_row.addWidget(self.spn_minute, 1)
         self.time_widget.setVisible(False)
         col1.addWidget(self.time_widget)
         col1.addStretch(1)
         grid.addLayout(col1, 1, 0)
 
-        # Column 2: Category (empty by default) + Add / Remove
-        col2 = QVBoxLayout()
+        # Column 2: Category (empty by default, hold left click opens Radial Pie Menu)
+        self.col2_widget = QWidget()
+        col2 = QVBoxLayout(self.col2_widget)
+        col2.setContentsMargins(0, 0, 0, 0)
         col2.setSpacing(8)
         self.cmb_category = QComboBox()
         self.cmb_category.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -772,7 +1384,7 @@ class StatementWindow(QMainWindow):
         cat_btns.addWidget(self.btn_del_cat, 1)
         col2.addLayout(cat_btns)
         col2.addStretch(1)
-        grid.addLayout(col2, 1, 1)
+        grid.addWidget(self.col2_widget, 1, 1)
 
         # Column 3: Amount (signed)
         col3 = QVBoxLayout()
@@ -797,7 +1409,6 @@ class StatementWindow(QMainWindow):
 
         form_outer.addLayout(grid)
 
-        # Action row: Create button aligned right (no descriptive hint text)
         action_row = QHBoxLayout()
         action_row.addStretch(1)
         self.btn_create = QPushButton("✦ Tạo sao kê")
@@ -818,15 +1429,23 @@ class StatementWindow(QMainWindow):
         table_outer.setSpacing(10)
 
         tbl_top = QHBoxLayout()
+        tbl_top.setSpacing(8)
         self.lbl_table_title = QLabel("Danh sách sao kê")
         self.lbl_table_title.setFont(QFont("Segoe UI", 10, QFont.Bold))
         tbl_top.addWidget(self.lbl_table_title)
         tbl_top.addStretch(1)
 
+        self.btn_export = QPushButton("Xuất Excel")
+        self.btn_export.setObjectName("excelBtn")
+        self.btn_export.setCursor(Qt.PointingHandCursor)
+        self.btn_export.setMinimumSize(118, 32)
+        self.btn_export.clicked.connect(self._export_excel)
+        tbl_top.addWidget(self.btn_export)
+
         self.btn_delete = QPushButton("✕ Xóa")
         self.btn_delete.setObjectName("dangerBtn")
         self.btn_delete.setCursor(Qt.PointingHandCursor)
-        self.btn_delete.setMinimumSize(110, 32)
+        self.btn_delete.setMinimumSize(96, 32)
         self.btn_delete.clicked.connect(self._delete_selected)
         tbl_top.addWidget(self.btn_delete)
 
@@ -872,7 +1491,56 @@ class StatementWindow(QMainWindow):
         root_layout.addWidget(self.table_card, 1)
 
     # ------------------------------------------------------------------
-    # Theme & Cursor Specular Update
+    # Radial Menu Event Filter (Hold Left Click on Column 2)
+    # ------------------------------------------------------------------
+
+    def _current_radial_labels(self) -> List[str]:
+        return [self.radial_slots.get(str(i), "") for i in range(self.radial_count)]
+
+    def _open_radial_menu(self) -> None:
+        self._radial_active = True
+        self.cmb_category.hidePopup()
+        self._radial_popup.configure(self._current_radial_labels(), self.theme)
+        self._radial_popup.show_centered_at(QCursor.pos())
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj in (self.col2_widget, self.cmb_category):
+            etype = event.type()
+            if etype == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+                self._radial_press_global = event.globalPos()
+                self._radial_hold_timer.start()
+                if obj is self.cmb_category:
+                    # Intercept initial press so hold opens wheel; quick release opens dropdown
+                    return True
+            elif etype == QEvent.MouseMove:
+                if self._radial_active:
+                    chosen = self._radial_popup.update_hover_global(event.globalPos())
+                    if chosen and chosen in self.categories:
+                        self.cmb_category.setCurrentText(chosen)
+                    return True
+                elif self._radial_hold_timer.isActive():
+                    dist = (event.globalPos() - self._radial_press_global).manhattanLength()
+                    if dist > 8:
+                        self._radial_hold_timer.stop()
+                        self._open_radial_menu()
+                        return True
+            elif etype == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+                if self._radial_active:
+                    chosen = self._radial_popup.update_hover_global(event.globalPos())
+                    if chosen and chosen in self.categories:
+                        self.cmb_category.setCurrentText(chosen)
+                    self._radial_popup.hide()
+                    self._radial_active = False
+                    return True
+                elif self._radial_hold_timer.isActive():
+                    self._radial_hold_timer.stop()
+                    if obj is self.cmb_category:
+                        self.cmb_category.showPopup()
+                        return True
+        return super().eventFilter(obj, event)
+
+    # ------------------------------------------------------------------
+    # Theme, Specular & Settings
     # ------------------------------------------------------------------
 
     def mouseMoveEvent(self, event) -> None:
@@ -881,10 +1549,36 @@ class StatementWindow(QMainWindow):
         self.table_card.set_global_cursor(gp)
         super().mouseMoveEvent(event)
 
+    def _persist_settings(self) -> None:
+        self.settings["theme_mode"] = self.theme_mode
+        self.settings["radial_count"] = self.radial_count
+        self.settings["radial_slots"] = self.radial_slots
+        save_settings(self.settings)
+
+    def _open_settings(self) -> None:
+        dlg = SettingsDialog(
+            parent=self,
+            theme_mode=self.theme_mode,
+            radial_count=self.radial_count,
+            radial_slots=self.radial_slots,
+            categories=self.categories,
+            theme=self.theme,
+        )
+        if dlg.exec_() == QDialog.Accepted:
+            new_mode, new_count, new_slots = dlg.get_result()
+            self.radial_count = new_count
+            self.radial_slots = new_slots
+            self.theme_mode = new_mode
+            self.theme_switch.set_mode_silent(new_mode)
+            resolved = detect_system_theme() if new_mode == "system" else new_mode
+            self._apply_theme(resolved)
+            self._persist_settings()
+
     def _on_theme_mode_changed(self, mode: str) -> None:
         self.theme_mode = mode
         resolved = detect_system_theme() if mode == "system" else mode
         self._apply_theme(resolved)
+        self._persist_settings()
 
     def _check_system_theme(self) -> None:
         if self.theme_mode == "system":
@@ -902,7 +1596,6 @@ class StatementWindow(QMainWindow):
         self.table_card.apply_theme(t)
         self.theme_switch.apply_theme(t)
 
-        # Clean stylesheet for translucent Liquid Glass controls
         qss = f"""
             QLabel {{
                 color: {t["text_fg"]};
@@ -949,6 +1642,20 @@ class StatementWindow(QMainWindow):
             }}
             QPushButton#primaryBtn:pressed {{
                 background: {t["accent_press"]};
+            }}
+            QPushButton#excelBtn {{
+                background: {t["excel_bg"]};
+                color: #FFFFFF;
+                border: 1px solid rgba(255, 255, 255, 110);
+                border-radius: 15px;
+                padding: 4px 14px;
+                font-weight: bold;
+            }}
+            QPushButton#excelBtn:hover {{
+                background: {t["excel_hover"]};
+            }}
+            QPushButton#excelBtn:pressed {{
+                background: {t["excel_press"]};
             }}
             QPushButton#glassBtn {{
                 background: {t["input_bg"]};
@@ -1011,7 +1718,7 @@ class StatementWindow(QMainWindow):
         self._refresh_table()
 
     # ------------------------------------------------------------------
-    # Actions
+    # Core Actions
     # ------------------------------------------------------------------
 
     def _toggle_time_row(self, checked: bool) -> None:
@@ -1030,6 +1737,14 @@ class StatementWindow(QMainWindow):
         self.categories.append(name)
         self.cmb_category.addItem(name)
         self.cmb_category.setCurrentText(name)
+
+        # Auto-assign to first empty radial slot if available
+        for i in range(self.radial_count):
+            key = str(i)
+            if not self.radial_slots.get(key):
+                self.radial_slots[key] = name
+                self._persist_settings()
+                break
 
     def _remove_category(self) -> None:
         if not self.categories:
@@ -1050,6 +1765,12 @@ class StatementWindow(QMainWindow):
         idx = self.categories.index(current)
         self.categories.pop(idx)
         self.cmb_category.removeItem(idx)
+
+        # Clear removed category from radial slots
+        for key in list(self.radial_slots.keys()):
+            if self.radial_slots[key] == current:
+                del self.radial_slots[key]
+        self._persist_settings()
 
     def _read_datetime(self) -> Tuple[datetime, bool]:
         d = self.spn_day.value()
@@ -1094,7 +1815,6 @@ class StatementWindow(QMainWindow):
         self.transactions.append(tx)
         self._refresh_table()
 
-        # Reset ONLY columns 3 & 4; preserve columns 1 & 2
         self.ent_amount.clear()
         self.ent_note.clear()
         self.ent_amount.setFocus()
@@ -1120,13 +1840,48 @@ class StatementWindow(QMainWindow):
         tx = self.deleted_stack.pop()
         self.transactions.append(tx)
         self._refresh_table()
-        # Select restored row
         for row in range(self.table.rowCount()):
             item = self.table.item(row, 0)
             if item and int(item.data(Qt.UserRole)) == tx.tx_id:
                 self.table.selectRow(row)
                 self.table.scrollToItem(item)
                 break
+
+    def _export_excel(self) -> None:
+        if not self.transactions:
+            QMessageBox.information(self, "Thông báo", "Chưa có dữ liệu sao kê để xuất.")
+            return
+        try:
+            import openpyxl  # noqa: F401
+        except ImportError:
+            QMessageBox.warning(
+                self,
+                "Thiếu thư viện openpyxl",
+                "Vui lòng cài đặt openpyxl trước khi xuất Excel:\n\npython -m pip install openpyxl",
+            )
+            return
+
+        default_name = f"sao_ke_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Xuất file Excel",
+            default_name,
+            "Excel Workbook (*.xlsx)",
+        )
+        if not file_path:
+            return
+        if not file_path.lower().endswith(".xlsx"):
+            file_path += ".xlsx"
+
+        try:
+            export_transactions_to_excel(self.transactions, file_path)
+            QMessageBox.information(
+                self,
+                "Xuất thành công",
+                f"Đã xuất file Excel:\n{file_path}",
+            )
+        except Exception as err:
+            QMessageBox.critical(self, "Lỗi xuất Excel", str(err))
 
     def _refresh_table(self) -> None:
         self.transactions.sort(key=lambda x: x.sort_key)
@@ -1165,8 +1920,7 @@ class StatementWindow(QMainWindow):
             amt_item = QTableWidgetItem(amt_str)
             amt_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             amt_item.setForeground(amt_col)
-            amt_font = QFont("Segoe UI", 9, QFont.Bold)
-            amt_item.setFont(amt_font)
+            amt_item.setFont(QFont("Segoe UI", 9, QFont.Bold))
 
             note_item = QTableWidgetItem(tx.note)
             note_item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
@@ -1194,11 +1948,13 @@ class StatementWindow(QMainWindow):
 def _install_excepthook() -> None:
     def _hook(exc_type, exc_value, exc_tb):
         import traceback
+
         msg = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
         try:
             QMessageBox.critical(None, "Lỗi ứng dụng", msg[-1200:])
         except Exception:
             pass
+
     sys.excepthook = _hook
 
 
