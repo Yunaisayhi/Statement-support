@@ -9,7 +9,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install pyinstaller PyQt5
-      - run: pyinstaller --onefile --noconsole --icon=icon-cho-app-sao-kê.ico main.py
+      - run: pyInstaller --onefile --windowed --icon="icon-cho-app-sao-kê.ico" --add-data "icon-cho-app-sao-kê.ico;." main.py
       - uses: actions/upload-artifact@v4
         with:
           name: Sao-ke-supporter
