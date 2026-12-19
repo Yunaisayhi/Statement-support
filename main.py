@@ -21,6 +21,7 @@ from typing import List, Optional, Tuple
 
 from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import (
+    QBrush,
     QColor,
     QCursor,
     QFont,
@@ -351,7 +352,7 @@ class LiquidGlassCard(QWidget):
         spec_grad.setColorAt(0.0, sc0)
         spec_grad.setColorAt(0.5, sc)
         spec_grad.setColorAt(1.0, sc0)
-        p.setPen(QPen(spec_grad, 2.4, Qt.SolidLine, Qt.RoundCap))
+        p.setPen(QPen(QBrush(spec_grad), 2.4, Qt.SolidLine, Qt.RoundCap))
         p.drawLine(QPointF(cx - spec_w, rect.top() + 1.5), QPointF(cx + spec_w, rect.top() + 1.5))
         p.end()
 
@@ -1189,7 +1190,19 @@ class StatementWindow(QMainWindow):
         self.btn_restore.setEnabled(n_del > 0)
 
 
+def _install_excepthook() -> None:
+    def _hook(exc_type, exc_value, exc_tb):
+        import traceback
+        msg = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        try:
+            QMessageBox.critical(None, "Lỗi ứng dụng", msg[-1200:])
+        except Exception:
+            pass
+    sys.excepthook = _hook
+
+
 def main() -> None:
+    _install_excepthook()
     set_windows_app_id()
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
