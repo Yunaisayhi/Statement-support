@@ -16,6 +16,7 @@ import os
 import platform
 import re
 import sys
+import tempfile
 from collections import OrderedDict
 try:
     import openpyxl
@@ -41,6 +42,8 @@ from PyQt5.QtGui import (
     QPainterPath,
     QPalette,
     QPen,
+    QPixmap,
+    QPolygonF,
     QRadialGradient,
 )
 from PyQt5.QtWidgets import (
@@ -164,6 +167,33 @@ def detect_system_theme() -> str:
             return "light"
     return "light"
 
+
+
+def ensure_arrow_icons(theme_name: str, fg_hex: str) -> Tuple[str, str]:
+    """Generate crisp anti-aliased up/down arrow PNGs for QSpinBox and QComboBox."""
+    out_dir = os.path.join(tempfile.gettempdir(), "saoke_ui_icons")
+    os.makedirs(out_dir, exist_ok=True)
+    up_path = os.path.join(out_dir, f"up_{theme_name}.png")
+    dn_path = os.path.join(out_dir, f"down_{theme_name}.png")
+
+    def _draw_tri(target_path: str, pointing_up: bool) -> None:
+        pm = QPixmap(16, 16)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(fg_hex))
+        if pointing_up:
+            poly = QPolygonF([QPointF(8, 4), QPointF(13, 11), QPointF(3, 11)])
+        else:
+            poly = QPolygonF([QPointF(3, 5), QPointF(13, 5), QPointF(8, 12)])
+        p.drawPolygon(poly)
+        p.end()
+        pm.save(target_path, "PNG")
+
+    _draw_tri(up_path, True)
+    _draw_tri(dn_path, False)
+    return up_path.replace("\\", "/"), dn_path.replace("\\", "/")
 
 # ---------------------------------------------------------------------------
 # Theme Palettes (Light / Dark)
@@ -876,6 +906,7 @@ class SettingsDialog(QDialog):
 
     def _apply_dialog_style(self) -> None:
         t = self.theme
+        up_icon, dn_icon = ensure_arrow_icons(t["name"], t["text_fg"])
         self.setStyleSheet(f"""
             QDialog {{
                 background: {t["dialog_bg"]};
@@ -905,10 +936,31 @@ class SettingsDialog(QDialog):
                 selection-color: #FFFFFF;
                 outline: 0;
             }}
-            QSpinBox::up-button, QSpinBox::down-button {{
-                background: transparent;
+            QSpinBox::up-button {{
+                subcontrol-origin: border;
+                subcontrol-position: top right;
                 width: 18px;
-                margin-right: 2px;
+                border: none;
+                background: transparent;
+                margin: 2px 3px 0px 0px;
+            }}
+            QSpinBox::down-button {{
+                subcontrol-origin: border;
+                subcontrol-position: bottom right;
+                width: 18px;
+                border: none;
+                background: transparent;
+                margin: 0px 3px 2px 0px;
+            }}
+            QSpinBox::up-arrow {{
+                image: url("{up_icon}");
+                width: 10px;
+                height: 10px;
+            }}
+            QSpinBox::down-arrow, QComboBox::down-arrow {{
+                image: url("{dn_icon}");
+                width: 10px;
+                height: 10px;
             }}
             QPushButton {{
                 background: {t["input_bg"]};
@@ -1622,6 +1674,7 @@ class StatementWindow(QMainWindow):
         self.active_theme_name = theme_name
         self.theme = THEMES[theme_name]
         t = self.theme
+        up_icon, dn_icon = ensure_arrow_icons(t["name"], t["text_fg"])
 
         self.backdrop.apply_theme(t)
         self.form_card.apply_theme(t)
@@ -1681,6 +1734,9 @@ class StatementWindow(QMainWindow):
                 background: transparent;
                 spacing: 6px;
             }}
+            QSpinBox {{
+                padding-right: 18px;
+            }}
             QLineEdit, QSpinBox, QComboBox {{
                 background: {t["input_bg"]};
                 color: {t["input_fg"]};
@@ -1704,10 +1760,31 @@ class StatementWindow(QMainWindow):
                 selection-color: #FFFFFF;
                 outline: 0;
             }}
-            QSpinBox::up-button, QSpinBox::down-button {{
-                background: transparent;
+            QSpinBox::up-button {{
+                subcontrol-origin: border;
+                subcontrol-position: top right;
                 width: 18px;
-                margin-right: 2px;
+                border: none;
+                background: transparent;
+                margin: 2px 3px 0px 0px;
+            }}
+            QSpinBox::down-button {{
+                subcontrol-origin: border;
+                subcontrol-position: bottom right;
+                width: 18px;
+                border: none;
+                background: transparent;
+                margin: 0px 3px 2px 0px;
+            }}
+            QSpinBox::up-arrow {{
+                image: url("{up_icon}");
+                width: 10px;
+                height: 10px;
+            }}
+            QSpinBox::down-arrow, QComboBox::down-arrow {{
+                image: url("{dn_icon}");
+                width: 10px;
+                height: 10px;
             }}
             QCheckBox::indicator {{
                 width: 16px;
