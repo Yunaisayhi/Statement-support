@@ -301,7 +301,8 @@ class LiquidGlassCard(QWidget):
         self.update()
 
     def set_global_cursor(self, global_pos: QPointF) -> None:
-        local = self.mapFromGlobal(global_pos.toPoint())
+        pt = global_pos.toPoint() if hasattr(global_pos, "toPoint") else global_pos
+        local = self.mapFromGlobal(pt)
         if abs(local.x() - self._cursor_x) > 12:
             self._cursor_x = float(local.x())
             self.update()
