@@ -906,9 +906,9 @@ class SettingsDialog(QDialog):
                 outline: 0;
             }}
             QSpinBox::up-button, QSpinBox::down-button {{
-                background: {t["solid_btn"]};
-                border: none;
+                background: transparent;
                 width: 18px;
+                margin-right: 2px;
             }}
             QPushButton {{
                 background: {t["input_bg"]};
@@ -1705,9 +1705,9 @@ class StatementWindow(QMainWindow):
                 outline: 0;
             }}
             QSpinBox::up-button, QSpinBox::down-button {{
-                background: {t["solid_btn"]};
-                border: none;
+                background: transparent;
                 width: 18px;
+                margin-right: 2px;
             }}
             QCheckBox::indicator {{
                 width: 16px;
@@ -2071,6 +2071,7 @@ def main() -> None:
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     app = QApplication(sys.argv)
+    app.setStyle("Fusion")
     icon_path = resource_path(ICON_FILENAME)
     if os.path.exists(icon_path):
         app.setWindowIcon(QIcon(icon_path))
