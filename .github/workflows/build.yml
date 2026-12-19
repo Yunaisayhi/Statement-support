@@ -8,7 +8,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install pyinstaller PyQt5
+      - run: pip install pyinstaller PyQt5 openpyxl
       - run: pyInstaller --onefile --windowed --icon="icon-cho-app-sao-kê.ico" --add-data "icon-cho-app-sao-kê.ico;." main.py
       - uses: actions/upload-artifact@v4
         with:
