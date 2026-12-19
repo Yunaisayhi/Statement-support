@@ -17,6 +17,14 @@ import platform
 import re
 import sys
 from collections import OrderedDict
+try:
+    import openpyxl
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+    HAS_OPENPYXL = True
+except ImportError:
+    openpyxl = None
+    HAS_OPENPYXL = False
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
@@ -31,6 +39,7 @@ from PyQt5.QtGui import (
     QLinearGradient,
     QPainter,
     QPainterPath,
+    QPalette,
     QPen,
     QRadialGradient,
 )
@@ -192,6 +201,10 @@ THEMES = {
         "positive": "#047857",
         "negative": "#BE123C",
         "dialog_bg": "#EAF4FF",
+        "solid_bg": "#F4FAFF",
+        "solid_alt": "#E6F3FF",
+        "solid_btn": "#D9ECFC",
+        "solid_border": "#88BCE7",
         "seg_track": (190, 223, 248, 165),
         "seg_rim": (255, 255, 255, 190),
         "seg_droplet": (255, 255, 255, 242),
@@ -246,6 +259,10 @@ THEMES = {
         "positive": "#34D399",
         "negative": "#FB7185",
         "dialog_bg": "#101C3B",
+        "solid_bg": "#111D3B",
+        "solid_alt": "#18274B",
+        "solid_btn": "#1D305A",
+        "solid_border": "#3B5994",
         "seg_track": (20, 34, 68, 180),
         "seg_rim": (130, 168, 235, 110),
         "seg_droplet": (54, 86, 150, 228),
@@ -816,6 +833,7 @@ class SettingsDialog(QDialog):
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.viewport().setAutoFillBackground(False)
         self.slot_container = QWidget()
         self.slot_layout = QFormLayout(self.slot_container)
         self.slot_layout.setContentsMargins(10, 10, 10, 10)
@@ -866,17 +884,31 @@ class SettingsDialog(QDialog):
                 color: {t["text_fg"]};
                 background: transparent;
             }}
-            QScrollArea, QWidget {{
+            QScrollArea, QScrollArea > QWidget > QWidget {{
                 background: transparent;
+                border: none;
                 color: {t["text_fg"]};
             }}
             QComboBox, QSpinBox {{
-                background: {t["input_bg"]};
+                background: {t["solid_bg"]};
                 color: {t["input_fg"]};
-                border: 1px solid {t["input_border"]};
+                border: 1px solid {t["solid_border"]};
                 border-radius: 8px;
                 padding: 4px 8px;
                 min-height: 24px;
+            }}
+            QComboBox QAbstractItemView {{
+                background: {t["solid_bg"]};
+                color: {t["input_fg"]};
+                border: 1px solid {t["solid_border"]};
+                selection-background-color: {t["accent"]};
+                selection-color: #FFFFFF;
+                outline: 0;
+            }}
+            QSpinBox::up-button, QSpinBox::down-button {{
+                background: {t["solid_btn"]};
+                border: none;
+                width: 18px;
             }}
             QPushButton {{
                 background: {t["input_bg"]};
@@ -1596,7 +1628,50 @@ class StatementWindow(QMainWindow):
         self.table_card.apply_theme(t)
         self.theme_switch.apply_theme(t)
 
+        # Sync QApplication palette so native scrollbars, popups, corners, and tool tips never flash white
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            pal = QPalette()
+            pal.setColor(QPalette.Window, QColor(t["dialog_bg"]))
+            pal.setColor(QPalette.WindowText, QColor(t["text_fg"]))
+            pal.setColor(QPalette.Base, QColor(t["solid_bg"]))
+            pal.setColor(QPalette.AlternateBase, QColor(t["solid_alt"]))
+            pal.setColor(QPalette.ToolTipBase, QColor(t["solid_bg"]))
+            pal.setColor(QPalette.ToolTipText, QColor(t["text_fg"]))
+            pal.setColor(QPalette.Text, QColor(t["text_fg"]))
+            pal.setColor(QPalette.Button, QColor(t["solid_btn"]))
+            pal.setColor(QPalette.ButtonText, QColor(t["text_fg"]))
+            pal.setColor(QPalette.Highlight, QColor(t["accent"]))
+            pal.setColor(QPalette.HighlightedText, QColor("#FFFFFF"))
+            app_inst.setPalette(pal)
+
         qss = f"""
+            QDialog, QMessageBox, QInputDialog {{
+                background: {t["dialog_bg"]};
+                color: {t["text_fg"]};
+            }}
+            QInputDialog QLineEdit {{
+                background: {t["solid_bg"]};
+                color: {t["input_fg"]};
+                border: 1px solid {t["solid_border"]};
+                border-radius: 8px;
+                padding: 4px 8px;
+            }}
+            QMessageBox QLabel, QInputDialog QLabel {{
+                color: {t["text_fg"]};
+                background: transparent;
+            }}
+            QMessageBox QPushButton, QInputDialog QPushButton {{
+                background: {t["solid_btn"]};
+                color: {t["text_fg"]};
+                border: 1px solid {t["input_border"]};
+                border-radius: 8px;
+                padding: 5px 16px;
+                min-width: 72px;
+            }}
+            QMessageBox QPushButton:hover, QInputDialog QPushButton:hover {{
+                border: 1px solid {t["input_focus"]};
+            }}
             QLabel {{
                 color: {t["text_fg"]};
                 background: transparent;
@@ -1621,13 +1696,43 @@ class StatementWindow(QMainWindow):
                 border: none;
                 width: 24px;
             }}
-            QComboBox QAbstractItemView {{
-                background: {t["input_bg"]};
+            QComboBox QAbstractItemView, QComboBox QListView {{
+                background-color: {t["solid_bg"]};
                 color: {t["input_fg"]};
-                border: 1px solid {t["input_border"]};
+                border: 1px solid {t["solid_border"]};
                 selection-background-color: {t["accent"]};
                 selection-color: #FFFFFF;
                 outline: 0;
+            }}
+            QSpinBox::up-button, QSpinBox::down-button {{
+                background: {t["solid_btn"]};
+                border: none;
+                width: 18px;
+            }}
+            QCheckBox::indicator {{
+                width: 16px;
+                height: 16px;
+                border-radius: 4px;
+                border: 1.4px solid {t["solid_border"]};
+                background: {t["solid_bg"]};
+            }}
+            QCheckBox::indicator:checked {{
+                background: {t["accent"]};
+                border: 1.4px solid {t["accent"]};
+            }}
+            QToolTip, QMenu {{
+                background: {t["solid_bg"]};
+                color: {t["text_fg"]};
+                border: 1px solid {t["solid_border"]};
+                padding: 4px 8px;
+            }}
+            QMenu::item:selected {{
+                background: {t["accent"]};
+                color: #FFFFFF;
+            }}
+            QAbstractScrollArea::corner, QTableCornerButton::section {{
+                background: {t["solid_bg"]};
+                border: none;
             }}
             QPushButton#primaryBtn {{
                 background: {t["accent"]};
@@ -1690,6 +1795,10 @@ class StatementWindow(QMainWindow):
                 selection-background-color: {t["table_sel"]};
                 selection-color: #FFFFFF;
                 outline: 0;
+            }}
+            QHeaderView {{
+                background: {t["solid_alt"]};
+                border: none;
             }}
             QHeaderView::section {{
                 background: {t["table_head_bg"]};
@@ -1851,9 +1960,7 @@ class StatementWindow(QMainWindow):
         if not self.transactions:
             QMessageBox.information(self, "Thông báo", "Chưa có dữ liệu sao kê để xuất.")
             return
-        try:
-            import openpyxl  # noqa: F401
-        except ImportError:
+        if not HAS_OPENPYXL:
             QMessageBox.warning(
                 self,
                 "Thiếu thư viện openpyxl",
