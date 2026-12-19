@@ -375,8 +375,8 @@ class LiquidGlassButton(tk.Canvas):
         )
         self.text = text
         self.command = command
-        self._w = width
-        self._h = height
+        self._box_w = width
+        self._box_h = height
         self.variant = variant
         self.font = font
         self.theme = theme or THEMES["light"]
@@ -427,15 +427,15 @@ class LiquidGlassButton(tk.Canvas):
         if (
             self._enabled
             and was_pressed
-            and 0 <= event.x <= self._w
-            and 0 <= event.y <= self._h
+            and 0 <= event.x <= self._box_w
+            and 0 <= event.y <= self._box_h
         ):
             self.command()
 
     def redraw(self) -> None:
         self.delete("all")
         t = self.theme
-        w, h = self._w, self._h
+        w, h = self._box_w, self._box_h
         # Liquid press subtle inset / bulge effect
         pad = 1 if self._pressed else 2
         y_off = 1 if self._pressed else 0
@@ -518,13 +518,13 @@ class LiquidThemeSegmented(tk.Canvas):
         bg_sample: str = "#4FA8F6",
         theme: dict = None,
     ):
-        self._w = 276
-        self._h = 36
+        self._box_w = 276
+        self._box_h = 36
         self._bg_sample = bg_sample
         super().__init__(
             parent,
-            width=self._w,
-            height=self._h,
+            width=self._box_w,
+            height=self._box_h,
             highlightthickness=0,
             bd=0,
             bg=bg_sample,
@@ -553,7 +553,7 @@ class LiquidThemeSegmented(tk.Canvas):
         self.redraw()
 
     def _on_click(self, event) -> None:
-        seg_w = (self._w - 8) / len(self.OPTIONS)
+        seg_w = (self._box_w - 8) / len(self.OPTIONS)
         idx = int(max(0, min(len(self.OPTIONS) - 1, (event.x - 4) // seg_w)))
         new_mode = self.OPTIONS[idx][0]
         self._target_idx = idx
@@ -578,7 +578,7 @@ class LiquidThemeSegmented(tk.Canvas):
     def redraw(self) -> None:
         self.delete("all")
         t = self.theme
-        w, h = self._w, self._h
+        w, h = self._box_w, self._box_h
         r = h / 2.0
 
         track_fill = blend_color(self._bg_sample, t["seg_track"], 0.72)
@@ -697,7 +697,7 @@ class StatementApp:
 
         # Start smooth sky animation & system theme watcher
         self._animate_sky()
-        self._watch_system_theme()
+        self._box_watch_system_theme()
 
     # ------------------------------------------------------------------
     # Stars & Gradient Helpers
@@ -1140,7 +1140,7 @@ class StatementApp:
             detected = detect_system_theme()
             if detected != self.active_theme_name:
                 self._apply_theme(detected)
-        self._sys_theme_job = self.root.after(2000, self._watch_system_theme)
+        self._sys_theme_job = self.root.after(2000, self._box_watch_system_theme)
 
     def _apply_theme(self, theme_name: str) -> None:
         self.active_theme_name = theme_name
